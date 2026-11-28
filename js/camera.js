@@ -4,6 +4,18 @@ import { FilesetResolver, ImageSegmenter } from "https://cdn.jsdelivr.net/npm/@m
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
 
+function withTimeout(promise, ms, what) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}が時間切れになりました`)), ms)),
+  ]);
+}
+
+function isIOS() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 export class PersonCamera {
   /** @param {HTMLVideoElement} video 画面に置いた video 要素（iOS は DOM 上にないと映らない） */
   constructor(video) {
@@ -23,20 +35,36 @@ export class PersonCamera {
     this.tintImg = null;
   }
 
-  async loadModel() {
-    const fileset = await FilesetResolver.forVisionTasks(WASM);
+  /**
+   * AIモデルを読み込む。iPhone では GPU 版の初期化が返ってこないことがあるので、
+   * 時間切れで次の方法に切り替える。
+   * @param {(msg: string) => void} onStage 進み具合の表示用
+   */
+  async loadModel(onStage = () => {}) {
+    onStage("AIエンジンを読み込み中…");
+    const fileset = await withTimeout(FilesetResolver.forVisionTasks(WASM), 30000, "AIエンジンの読み込み");
     const opts = (delegate) => ({
       baseOptions: { modelAssetPath: MODEL, delegate },
       runningMode: "VIDEO",
       outputCategoryMask: false,
       outputConfidenceMasks: true,
     });
-    try {
-      this.seg = await ImageSegmenter.createFromOptions(fileset, opts("GPU"));
-    } catch (e) {
-      console.warn("GPU で初期化できなかったので CPU で再試行", e);
-      this.seg = await ImageSegmenter.createFromOptions(fileset, opts("CPU"));
+    // iPhone / iPad は CPU を先に試す（GPU 版が固まりやすい）
+    // ※ 約10MBのAIエンジン本体はここで初めてダウンロードされるので、時間切れは長めにしている
+    const order = isIOS() ? ["CPU", "GPU"] : ["GPU", "CPU"];
+    let lastErr = null;
+    for (const delegate of order) {
+      try {
+        onStage(`AIモデルを準備中…（${delegate}）`);
+        this.seg = await withTimeout(ImageSegmenter.createFromOptions(fileset, opts(delegate)), 40000, `${delegate} での準備`);
+        this.delegate = delegate;
+        return;
+      } catch (e) {
+        console.warn(`${delegate} で初期化できませんでした`, e);
+        lastErr = e;
+      }
     }
+    throw lastErr;
   }
 
   async start() {

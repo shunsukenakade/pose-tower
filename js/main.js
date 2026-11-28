@@ -523,6 +523,7 @@ $("btnSolo").onclick = () => startGame("solo");
 $("btnVersus").onclick = () => startGame("versus");
 $("chkDummy").onchange = (e) => { S.useDummy = e.target.checked; refreshTitle(); };
 $("btnShoot").onclick = shoot;
+$("btnReload").onclick = () => location.reload();
 $("btnFlip").onclick = flipCamera;
 $("btnCamResume").onclick = resumeCamera;
 $("btnRetake").onclick = () => { setCapState("live"); $("capMsg").textContent = S.useDummy ? "" : "全身が映るように少し離れてね"; };
@@ -538,7 +539,8 @@ function refreshTitle() {
   $("btnSolo").disabled = $("btnVersus").disabled = !ok;
   if (S.useDummy) $("titleStatus").textContent = "人形モード（カメラを使いません）";
   else if (S.modelReady) $("titleStatus").textContent = "準備OK";
-  else $("titleStatus").textContent = "AIモデル読み込み中…";
+  else if (S.loadError) $("titleStatus").textContent = `AIモデルを読み込めませんでした（${S.loadError}）。人形モードなら遊べます`;
+  else $("titleStatus").textContent = S.loadStage || "AIモデル読み込み中…";
 }
 
 /* ================================================================== *
@@ -553,14 +555,17 @@ requestAnimationFrame(loop);
 // デバッグ用
 window.__game = { S, engine, startGame, dropPending, acceptShot, shoot };
 
-cam.loadModel().then(() => {
-  S.modelReady = true;
-  refreshTitle();
-}).catch((e) => {
-  console.error(e);
-  S.useDummy = true;
-  $("chkDummy").checked = true;
-  $("chkDummy").disabled = true;
-  refreshTitle();
-  $("titleStatus").textContent = "AIモデルを読み込めませんでした。人形モードで遊べます";
-});
+function loadModel() {
+  S.loadError = null;
+  $("btnReload").hidden = true;
+  cam.loadModel((msg) => { S.loadStage = msg; refreshTitle(); }).then(() => {
+    S.modelReady = true;
+    refreshTitle();
+  }).catch((e) => {
+    console.error(e);
+    S.loadError = e.message || String(e);
+    $("btnReload").hidden = false;
+    refreshTitle();
+  });
+}
+loadModel();
