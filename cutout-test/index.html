@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>人型切り抜きテスト</title>
+<style>
+  :root { --bg:#f4f1ea; --panel:#fff; --ink:#222; --muted:#777; --accent:#e2553f; --line:#ddd; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Yu Gothic UI","Hiragino Sans",sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  #status { font-size:13px; color:var(--muted); }
+  main { display:grid; grid-template-columns:minmax(320px,460px) 1fr; gap:16px; padding:16px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  section + section { margin-top:16px; }
+  h2 { font-size:14px; margin:0 0 8px; }
+  .stage { position:relative; background:#111; border-radius:6px; overflow:hidden; aspect-ratio:4/3; }
+  #live { width:100%; height:100%; object-fit:contain; display:block; transform:scaleX(-1); }
+  #countdown { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:96px; font-weight:700; color:#fff; text-shadow:0 2px 12px #000; pointer-events:none; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+  button { font:inherit; font-size:14px; padding:8px 14px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  label { font-size:13px; color:#444; display:flex; align-items:center; gap:6px; }
+  input[type=file] { display:none; }
+  #piecePreview { width:100%; height:220px; background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/16px 16px; border-radius:6px; display:block; }
+  .info { font-size:12px; color:var(--muted); margin-top:6px; font-variant-numeric:tabular-nums; }
+  #field { width:100%; display:block; background:linear-gradient(#cfe8f7,#f7f3ea); border-radius:6px; touch-action:none; cursor:crosshair; }
+</style>
+<!-- 物理演算: Matter.js + 凹形状の分割用 poly-decomp -->
+<script src="https://cdn.jsdelivr.net/npm/poly-decomp@0.3.0/build/decomp.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>人型切り抜きテスト</h1>
+  <span id="status">モデル読み込み中…</span>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h2>① カメラ</h2>
+      <div class="stage">
+        <canvas id="live" width="640" height="480"></canvas>
+        <div id="countdown"></div>
+      </div>
+      <div class="row">
+        <button id="btnCam" class="primary" disabled>カメラ開始</button>
+        <button id="btnShot" disabled>3秒後に撮影</button>
+        <button id="btnNow" disabled>今すぐ撮影</button>
+      </div>
+      <div class="row">
+        <button id="btnFile" disabled>画像ファイルで試す</button>
+        <input type="file" id="file" accept="image/*">
+        <button id="btnDummy">ダミー人形で試す</button>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="showMask" checked> 検出結果を色付け表示</label>
+        <label><input type="checkbox" id="invert"> マスク反転</label>
+      </div>
+      <div class="row">
+        <label>輪郭の簡略化 <input type="range" id="eps" min="0.5" max="6" step="0.5" value="1.5"> <span id="epsVal">1.5</span></label>
+      </div>
+      <div class="info" id="fps"></div>
+    </section>
+
+    <section>
+      <h2>② 切り抜き結果（線＝当たり判定）</h2>
+      <canvas id="piecePreview" width="440" height="220"></canvas>
+      <div class="info" id="pieceInfo">まだ撮影していません</div>
+    </section>
+  </div>
+
+  <section>
+    <h2>③ フィールド — 左右に動かしてクリックで落とす</h2>
+    <canvas id="field" width="800" height="600"></canvas>
+    <div class="row">
+      <button id="btnRot">回転 (R)</button>
+      <button id="btnReset">リセット</button>
+      <label><input type="checkbox" id="showCol"> 当たり判定を表示</label>
+      <span class="info" id="fieldInfo"></span>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+import { FilesetResolver, ImageSegmenter } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const WASM  = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
+
+const $ = (id) => document.getElementById(id);
+const setStatus = (t) => { $("status").textContent = t; };
+
+/* ------------------------------------------------------------------ *
+ * 1. 人物セグメンテーション (MediaPipe)
+ * ------------------------------------------------------------------ */
+let fileset = null, videoSeg = null, imageSeg = null;
+
+async function createSegmenter(mode) {
+  const opts = (delegate) => ({
+    baseOptions: { modelAssetPath: MODEL, delegate },
+    runningMode: mode,
+    outputCategoryMask: false,
+    outputConfidenceMasks: true,
+  });
+  try {
+    return await ImageSegmenter.createFromOptions(fileset, opts("GPU"));
+  } catch (e) {
+    console.warn("GPU で初期化できなかったので CPU で再試行します", e);
+    return await ImageSegmenter.createFromOptions(fileset, opts("CPU"));
+  }
+}
+
+// 結果から「人らしさ (0〜1)」の配列をコピーして取り出す
+function extractConfidence(result) {
+  const masks = result.confidenceMasks;
+  if (!masks || masks.length === 0) return null;
+  const m = masks[0];
+  const src = m.getAsFloat32Array();
+  // 1チャンネルのモデルは [0]=人物、多クラスのモデルは [0]=背景
+  let invert = masks.length > 1;
+  if ($("invert").checked) invert = !invert;
+  const data = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i++) data[i] = invert ? 1 - src[i] : src[i];
+  return { data, w: m.width, h: m.height };
+}
+
+/* ------------------------------------------------------------------ *
+ * 2. カメラ + リアルタイム表示
+ * ------------------------------------------------------------------ */
+const video = document.createElement("video");
+video.playsInline = true;
+video.muted = true;
+const live = $("live");
+const lctx = live.getContext("2d");
+const tint = document.createElement("canvas");
+const tctx = tint.getContext("2d");
+let tintImg = null;
+let latest = null;          // 最新フレームのマスク
+let lastVideoTime = -1;
+let segCount = 0, segT0 = performance.now();
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+      audio: false,
+    });
+    video.srcObject = stream;
+    await video.play();
+    live.width = video.videoWidth;
+    live.height = video.videoHeight;
+    $("btnCam").disabled = true;
+    $("btnShot").disabled = false;
+    $("btnNow").disabled = false;
+    setStatus("カメラ動作中 — 全身が映るように離れてください");
+    requestAnimationFrame(cameraLoop);
+  } catch (e) {
+    console.error(e);
+    setStatus("カメラを開けませんでした: " + e.message + "（画像ファイルかダミー人形で試せます）");
+  }
+}
+
+function cameraLoop() {
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    videoSeg.segmentForVideo(video, performance.now(), (r) => {
+      const c = extractConfidence(r);
+      if (c) latest = c;
+    });
+    segCount++;
+  }
+  const now = performance.now();
+  if (now - segT0 > 1000) {
+    $("fps").textContent = `推論 ${(segCount * 1000 / (now - segT0)).toFixed(1)} fps`;
+    segCount = 0; segT0 = now;
+  }
+  drawLive();
+  requestAnimationFrame(cameraLoop);
+}
+
+function drawLive() {
+  lctx.drawImage(video, 0, 0, live.width, live.height);
+  if (!latest || !$("showMask").checked) return;
+  const { data, w, h } = latest;
+  if (tint.width !== w || tint.height !== h || !tintImg) {
+    tint.width = w; tint.height = h;
+    tintImg = tctx.createImageData(w, h);
+  }
+  const px = tintImg.data;
+  for (let i = 0; i < data.length; i++) {
+    const on = data[i] > 0.5;
+    px[i * 4] = 226; px[i * 4 + 1] = 85; px[i * 4 + 2] = 63;
+    px[i * 4 + 3] = on ? 120 : 0;
+  }
+  tctx.putImageData(tintImg, 0, 0);
+  lctx.drawImage(tint, 0, 0, live.width, live.height);
+}
+
+// 撮影：鏡写しの見た目と同じ向きでデータを作る
+function captureFromCamera() {
+  if (!latest) { setStatus("まだ人物を検出できていません"); return; }
+  const W = video.videoWidth, H = video.videoHeight;
+  const src = document.createElement("canvas");
+  src.width = W; src.height = H;
+  const c = src.getContext("2d");
+  c.translate(W, 0); c.scale(-1, 1);
+  c.drawImage(video, 0, 0, W, H);
+  const { data, w, h } = latest;
+  const flipped = new Float32Array(data.length);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      flipped[y * w + x] = data[y * w + (w - 1 - x)];
+  usePiece(makePiece(src, flipped, w, h));
+}
+
+function countdownCapture() {
+  let n = 3;
+  $("btnShot").disabled = true;
+  const cd = $("countdown");
+  cd.textContent = n;
+  const t = setInterval(() => {
+    n--;
+    if (n > 0) { cd.textContent = n; return; }
+    clearInterval(t);
+    cd.textContent = "";
+    captureFromCamera();
+    $("btnShot").disabled = false;
+  }, 1000);
+}
+
+// 画像ファイルから
+async function captureFromFile(file) {
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  await img.decode();
+  const k = Math.min(1, 800 / Math.max(img.width, img.height));
+  const src = document.createElement("canvas");
+  src.width = Math.round(img.width * k);
+  src.height = Math.round(img.height * k);
+  src.getContext("2d").drawImage(img, 0, 0, src.width, src.height);
+  URL.revokeObjectURL(img.src);
+  if (!imageSeg) { setStatus("画像用モデルを準備中…"); imageSeg = await createSegmenter("IMAGE"); }
+  let conf = null;
+  imageSeg.segment(src, (r) => { conf = extractConfidence(r); });
+  if (!conf) { setStatus("セグメンテーションに失敗しました"); return; }
+  usePiece(makePiece(src, conf.data, conf.w, conf.h));
+}
+
+// ダミー人形（カメラなしでパイプラインを確認する用）
+function dummyFigure() {
+  const W = 640, H = 480;
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  const r = () => Math.random() - 0.5;
+  const color = `hsl(${Math.random() * 360 | 0} 55% 55%)`;
+  g.strokeStyle = g.fillStyle = color;
+  g.lineCap = g.lineJoin = "round";
+  const cx = W / 2;
+  const neck = [cx, 150], hip = [cx + r() * 40, 285];
+  const seg = (pts, w) => {
+    g.lineWidth = w; g.beginPath(); g.moveTo(...pts[0]);
+    for (const p of pts.slice(1)) g.lineTo(...p);
+    g.stroke();
+  };
+  const limb = (s, a1, a2, l1, l2, w) => {
+    const p1 = [s[0] + Math.cos(a1) * l1, s[1] + Math.sin(a1) * l1];
+    const p2 = [p1[0] + Math.cos(a2) * l2, p1[1] + Math.sin(a2) * l2];
+    seg([s, p1, p2], w);
+  };
+  seg([neck, hip], 50);
+  g.beginPath(); g.arc(neck[0], 100, 36, 0, Math.PI * 2); g.fill();
+  const sh = [neck[0], 168];
+  const la = Math.PI + r() * 2.4, ra = r() * 2.4;
+  limb(sh, la, la + r() * 2.2, 70, 60, 24);
+  limb(sh, ra, ra + r() * 2.2, 70, 60, 24);
+  const ll = Math.PI / 2 + 0.3 + r() * 0.8, rl = Math.PI / 2 - 0.3 + r() * 0.8;
+  limb(hip, ll, ll + r() * 1.2, 80, 75, 30);
+  limb(hip, rl, rl + r() * 1.2, 80, 75, 30);
+
+  const a = g.getImageData(0, 0, W, H).data;
+  const conf = new Float32Array(W * H);
+  for (let i = 0; i < conf.length; i++) conf[i] = a[i * 4 + 3] / 255;
+  usePiece(makePiece(c, conf, W, H));
+}
+
+/* ------------------------------------------------------------------ *
+ * 3. マスク → 輪郭 → 多角形 → 切り抜き画像
+ * ------------------------------------------------------------------ */
+const GRID_MAX = 160;   // 輪郭計算用の格子の最大サイズ
+
+function makePiece(src, conf, mw, mh) {
+  const W = src.width, H = src.height;
+
+  // (a) 縮小しながら平均 → 0.5 で二値化（周囲に1マスの余白）
+  const s = Math.max(1, Math.ceil(Math.max(mw, mh) / GRID_MAX));
+  const iw = Math.ceil(mw / s), ih = Math.ceil(mh / s);
+  const gw = iw + 2, gh = ih + 2;
+  let grid = new Uint8Array(gw * gh);
+  for (let gy = 0; gy < ih; gy++) {
+    for (let gx = 0; gx < iw; gx++) {
+      let sum = 0, n = 0;
+      const y1 = Math.min(mh, (gy + 1) * s), x1 = Math.min(mw, (gx + 1) * s);
+      for (let y = gy * s; y < y1; y++)
+        for (let x = gx * s; x < x1; x++) { sum += conf[y * mw + x]; n++; }
+      grid[(gy + 1) * gw + gx + 1] = sum / n > 0.5 ? 1 : 0;
+    }
+  }
+
+  // (b) オープニング（収縮→膨張）で細いノイズを消す
+  grid = morph(morph(grid, gw, gh, false), gw, gh, true);
+
+  // (c) 一番大きい塊だけ残す
+  const comp = largestComponent(grid, gw, gh);
+  if (comp.area < 40) return null;
+
+  // (d) 外周をなぞる
+  const contour = traceContour(comp.bin, gw, gh);
+  if (contour.length < 3) return null;
+
+  // 格子座標 → 元画像座標
+  const kx = (W / mw) * s, ky = (H / mh) * s;
+  const raw = contour.map(([x, y]) => [(x - 1 + 0.5) * kx, (y - 1 + 0.5) * ky]);
+
+  // (e) 点を減らす
+  let poly = rdpClosed(raw, +$("eps").value * kx);
+  if (poly.length < 3) poly = raw;
+
+  // (f) マスクを透明度にした画像を作る
+  const full = document.createElement("canvas");
+  full.width = W; full.height = H;
+  const fctx = full.getContext("2d");
+  fctx.drawImage(src, 0, 0);
+  const id = fctx.getImageData(0, 0, W, H);
+  const d = id.data;
+  for (let y = 0; y < H; y++) {
+    const my = Math.min(mh - 1, (y * mh / H) | 0);
+    for (let x = 0; x < W; x++) {
+      const mx = Math.min(mw - 1, (x * mw / W) | 0);
+      const a = smoothstep(0.35, 0.65, conf[my * mw + mx]);
+      const i = (y * W + x) * 4 + 3;
+      d[i] = d[i] * a;
+    }
+  }
+  fctx.putImageData(id, 0, 0);
+
+  // (g) 輪郭の外側を消して、外接矩形で切り出す
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of raw) {
+    minX = Math.min(minX, x); minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+  }
+  const pad = Math.ceil(kx) + 2;
+  const ox = Math.max(0, Math.floor(minX - pad)), oy = Math.max(0, Math.floor(minY - pad));
+  const cw = Math.min(W, Math.ceil(maxX + pad)) - ox;
+  const ch = Math.min(H, Math.ceil(maxY + pad)) - oy;
+
+  const shape = document.createElement("canvas");
+  shape.width = cw; shape.height = ch;
+  const sctx = shape.getContext("2d");
+  sctx.beginPath();
+  raw.forEach(([x, y], i) => (i ? sctx.lineTo(x - ox, y - oy) : sctx.moveTo(x - ox, y - oy)));
+  sctx.closePath();
+  sctx.fill();
+  sctx.lineWidth = kx * 1.5;   // 格子の中心を結んだ線なので少し外側へ広げる
+  sctx.lineJoin = "round";
+  sctx.stroke();
+
+  const crop = document.createElement("canvas");
+  crop.width = cw; crop.height = ch;
+  const cctx = crop.getContext("2d");
+  cctx.drawImage(full, -ox, -oy);
+  cctx.globalCompositeOperation = "destination-in";
+  cctx.drawImage(shape, 0, 0);
+
+  return {
+    img: crop,
+    poly: poly.map(([x, y]) => [x - ox, y - oy]),
+    rawCount: raw.length,
+  };
+}
+
+function smoothstep(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+// 3x3 の収縮 (dilate=false) / 膨張 (dilate=true)
+function morph(src, w, h, dilate) {
+  const out = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      let v = dilate ? 0 : 1;
+      for (let dy = -1; dy <= 1 && v === (dilate ? 0 : 1); dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const p = src[(y + dy) * w + x + dx];
+          if (dilate && p) { v = 1; break; }
+          if (!dilate && !p) { v = 0; break; }
+        }
+      out[y * w + x] = v;
+    }
+  }
+  return out;
+}
+
+// 8近傍で連結した一番大きい塊
+function largestComponent(bin, w, h) {
+  const label = new Int32Array(w * h);
+  const stack = [];
+  let best = 0, bestArea = 0, next = 0;
+  for (let i = 0; i < bin.length; i++) {
+    if (!bin[i] || label[i]) continue;
+    next++;
+    let area = 0;
+    label[i] = next; stack.push(i);
+    while (stack.length) {
+      const p = stack.pop();
+      area++;
+      const x = p % w, y = (p / w) | 0;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const q = ny * w + nx;
+          if (bin[q] && !label[q]) { label[q] = next; stack.push(q); }
+        }
+    }
+    if (area > bestArea) { bestArea = area; best = next; }
+  }
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length; i++) out[i] = label[i] === best && best ? 1 : 0;
+  return { bin: out, area: bestArea };
+}
+
+// ムーア近傍追跡で外周をなぞる（時計回り, y 下向き）
+const DIRS = [[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]];
+const DIR_INDEX = {};
+DIRS.forEach(([dx, dy], i) => { DIR_INDEX[dx + "," + dy] = i; });
+
+function traceContour(bin, w, h) {
+  let start = -1;
+  for (let i = 0; i < bin.length; i++) if (bin[i]) { start = i; break; }
+  if (start < 0) return [];
+  const sx = start % w, sy = (start / w) | 0;
+  let px = sx, py = sy, bx = sx - 1, by = sy;   // 左隣（背景）から入ってきた扱い
+  const pts = [[sx, sy]];
+  let first = null;
+  const maxSteps = w * h * 4;
+  for (let step = 0; step < maxSteps; step++) {
+    const k = DIR_INDEX[(bx - px) + "," + (by - py)];
+    let nx = -1, ny = -1;
+    for (let i = 1; i <= 8; i++) {
+      const j = (k + i) % 8;
+      const cx = px + DIRS[j][0], cy = py + DIRS[j][1];
+      if (cx >= 0 && cy >= 0 && cx < w && cy < h && bin[cy * w + cx]) {
+        const pj = (k + i - 1) % 8;
+        bx = px + DIRS[pj][0]; by = py + DIRS[pj][1];
+        nx = cx; ny = cy;
+        break;
+      }
+    }
+    if (nx < 0) break;                         // 孤立した1点
+    if (px === sx && py === sy && first && nx === first[0] && ny === first[1]) break;
+    if (!first) first = [nx, ny];
+    px = nx; py = ny;
+    pts.push([px, py]);
+  }
+  if (pts.length > 1) pts.pop();               // 最後に戻ってきた始点を除く
+  return pts;
+}
+
+// Ramer-Douglas-Peucker（閉じた多角形用）
+function rdp(pts, eps) {
+  if (pts.length < 3) return pts.slice();
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, ay] = pts[a], [bx, by] = pts[b];
+    const dx = bx - ax, dy = by - ay;
+    const len = Math.hypot(dx, dy);
+    let md = 0, mi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const d = len > 0
+        ? Math.abs(dy * (pts[i][0] - ax) - dx * (pts[i][1] - ay)) / len
+        : Math.hypot(pts[i][0] - ax, pts[i][1] - ay);
+      if (d > md) { md = d; mi = i; }
+    }
+    if (mi > 0 && md > eps) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+function rdpClosed(pts, eps) {
+  let far = 0, fd = -1;
+  for (let i = 1; i < pts.length; i++) {
+    const d = (pts[i][0] - pts[0][0]) ** 2 + (pts[i][1] - pts[0][1]) ** 2;
+    if (d > fd) { fd = d; far = i; }
+  }
+  const A = rdp(pts.slice(0, far + 1), eps);
+  const B = rdp(pts.slice(far).concat([pts[0]]), eps);
+  return A.concat(B.slice(1, -1));
+}
+
+/* ------------------------------------------------------------------ *
+ * 4. 切り抜き結果のプレビュー
+ * ------------------------------------------------------------------ */
+let lastPiece = null;
+
+function usePiece(piece) {
+  if (!piece) {
+    setStatus("人物が見つかりませんでした。全身が映るようにしてもう一度");
+    return;
+  }
+  lastPiece = piece;
+  drawPreview(piece);
+  $("pieceInfo").textContent =
+    `輪郭 ${piece.rawCount} 点 → 簡略化後 ${piece.poly.length} 点 / 画像 ${piece.img.width}×${piece.img.height}px`;
+  setPending(piece);
+  setStatus("切り抜き完了 — 右のフィールドでクリックして落としてください");
+}
+
+function drawPreview(piece) {
+  const cv = $("piecePreview");
+  const rect = cv.getBoundingClientRect();
+  cv.width = Math.round(rect.width * devicePixelRatio);
+  cv.height = Math.round(rect.height * devicePixelRatio);
+  const g = cv.getContext("2d");
+  const k = Math.min(cv.width / piece.img.width, cv.height / piece.img.height) * 0.92;
+  const ox = (cv.width - piece.img.width * k) / 2, oy = (cv.height - piece.img.height * k) / 2;
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.drawImage(piece.img, ox, oy, piece.img.width * k, piece.img.height * k);
+  g.strokeStyle = "#e2553f";
+  g.lineWidth = 2 * devicePixelRatio;
+  g.beginPath();
+  piece.poly.forEach(([x, y], i) => (i ? g.lineTo(ox + x * k, oy + y * k) : g.moveTo(ox + x * k, oy + y * k)));
+  g.closePath();
+  g.stroke();
+  g.fillStyle = "#e2553f";
+  for (const [x, y] of piece.poly) {
+    g.beginPath(); g.arc(ox + x * k, oy + y * k, 2.5 * devicePixelRatio, 0, Math.PI * 2); g.fill();
+  }
+}
+
+$("eps").addEventListener("input", () => { $("epsVal").textContent = $("eps").value; });
+
+/* ------------------------------------------------------------------ *
+ * 5. 物理フィールド (Matter.js)
+ * ------------------------------------------------------------------ */
+const { Engine, Bodies, Body, Composite, Vertices, Common } = Matter;
+if (window.decomp) Common.setDecomp(window.decomp);
+
+const field = $("field");
+const g = field.getContext("2d");
+const FW = field.width, FH = field.height;
+const engine = Engine.create();
+const GROUND = { x: FW / 2, y: FH - 70, w: 380, h: 36 };
+let ground;
+let pieces = [];
+let pending = null;
+const HOLD_Y = 90;
+const PIECE_SIZE = 170;    // 落とすときの最大サイズ (px)
+
+function resetField() {
+  Composite.clear(engine.world, false);
+  ground = Bodies.rectangle(GROUND.x, GROUND.y, GROUND.w, GROUND.h, { isStatic: true, friction: 1 });
+  Composite.add(engine.world, ground);
+  pieces = [];
+}
+resetField();
+
+function polyCentroid(verts) {
+  return Vertices.centre(verts);   // 面積重心
+}
+
+function setPending(piece) {
+  const scale = Math.min(1, PIECE_SIZE / Math.max(piece.img.width, piece.img.height));
+  const verts = piece.poly.map(([x, y]) => ({ x: x * scale, y: y * scale }));
+  pending = { piece, scale, verts, c: polyCentroid(verts), x: FW / 2, angle: 0 };
+}
+
+function dropPending() {
+  if (!pending) return;
+  const opts = { friction: 0.9, frictionStatic: 1, restitution: 0, density: 0.002 };
+  const { piece, scale } = pending;
+  let verts = pending.verts.map((v) => ({ ...v }));
+  let c = pending.c;
+  let body = null;
+  try {
+    body = Bodies.fromVertices(pending.x, HOLD_Y, [verts], opts);
+  } catch (e) {
+    console.warn(e);
+  }
+  // 凹形状の分割に失敗したら凸包でごまかす
+  const polyArea = Math.abs(Vertices.area(pending.verts, true));
+  if (!body || !isFinite(body.area) || body.area < polyArea * 0.6 || body.area > polyArea * 1.4) {
+    console.warn("分割に失敗したので凸包を使います");
+    const hull = Vertices.hull(Vertices.clockwiseSort(pending.verts.map((v) => ({ ...v }))));
+    c = Vertices.centre(hull);
+    body = Bodies.fromVertices(pending.x, HOLD_Y, [hull], opts);
+  }
+  Body.setAngle(body, pending.angle);
+  Composite.add(engine.world, body);
+  pieces.push({ body, img: piece.img, scale, c });
+  // 同じ切り抜きをもう一度落とせるように待機状態に戻す
+  setPending(piece);
+}
+
+function toField(e) {
+  const r = field.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * FW / r.width, y: (e.clientY - r.top) * FH / r.height };
+}
+field.addEventListener("pointermove", (e) => { if (pending) pending.x = toField(e).x; });
+field.addEventListener("pointerup", (e) => { if (pending) { pending.x = toField(e).x; dropPending(); } });
+const rotate = () => { if (pending) pending.angle += Math.PI / 12; };
+$("btnRot").onclick = rotate;
+window.addEventListener("keydown", (e) => { if (e.key === "r" || e.key === "R") rotate(); });
+$("btnReset").onclick = resetField;
+
+function drawPiece(img, scale, c, x, y, angle, alpha = 1) {
+  g.save();
+  g.globalAlpha = alpha;
+  g.translate(x, y);
+  g.rotate(angle);
+  g.drawImage(img, -c.x, -c.y, img.width * scale, img.height * scale);
+  g.restore();
+}
+
+function fieldLoop() {
+  Engine.update(engine, 1000 / 60);
+
+  // 落ちたものを消す
+  pieces = pieces.filter((p) => {
+    if (p.body.position.y > FH + 300) { Composite.remove(engine.world, p.body); return false; }
+    return true;
+  });
+
+  g.clearRect(0, 0, FW, FH);
+  // 土台
+  g.fillStyle = "#6b5b4b";
+  g.fillRect(GROUND.x - GROUND.w / 2, GROUND.y - GROUND.h / 2, GROUND.w, GROUND.h);
+
+  for (const p of pieces) drawPiece(p.img, p.scale, p.c, p.body.position.x, p.body.position.y, p.body.angle);
+
+  if ($("showCol").checked) {
+    g.strokeStyle = "rgba(226,85,63,.9)";
+    g.lineWidth = 1.5;
+    for (const p of pieces) {
+      const parts = p.body.parts.length > 1 ? p.body.parts.slice(1) : p.body.parts;
+      for (const part of parts) {
+        g.beginPath();
+        part.vertices.forEach((v, i) => (i ? g.lineTo(v.x, v.y) : g.moveTo(v.x, v.y)));
+        g.closePath();
+        g.stroke();
+      }
+    }
+  }
+
+  if (pending) {
+    g.strokeStyle = "rgba(0,0,0,.25)";
+    g.setLineDash([6, 6]);
+    g.beginPath(); g.moveTo(pending.x, HOLD_Y); g.lineTo(pending.x, FH); g.stroke();
+    g.setLineDash([]);
+    drawPiece(pending.piece.img, pending.scale, pending.c, pending.x, HOLD_Y, pending.angle, 0.75);
+  } else {
+    g.fillStyle = "#888";
+    g.font = "16px system-ui";
+    g.textAlign = "center";
+    g.fillText("撮影するとここに出てきます", FW / 2, HOLD_Y);
+  }
+
+  // 一番高い位置（土台からの高さ）
+  let top = GROUND.y;
+  for (const p of pieces) if (p.body.speed < 0.3) top = Math.min(top, p.body.bounds.min.y);
+  $("fieldInfo").textContent = `積んだ数 ${pieces.length} / 高さ ${Math.round(GROUND.y - GROUND.h / 2 - top) > 0 ? Math.round(GROUND.y - GROUND.h / 2 - top) : 0}px`;
+
+  requestAnimationFrame(fieldLoop);
+}
+requestAnimationFrame(fieldLoop);
+
+/* ------------------------------------------------------------------ *
+ * 起動
+ * ------------------------------------------------------------------ */
+$("btnCam").onclick = startCamera;
+$("btnShot").onclick = countdownCapture;
+$("btnNow").onclick = captureFromCamera;
+$("btnFile").onclick = () => $("file").click();
+$("file").onchange = (e) => { const f = e.target.files[0]; if (f) captureFromFile(f); e.target.value = ""; };
+$("btnDummy").onclick = dummyFigure;
+
+// テスト用に外から呼べるようにしておく
+window.__cutoutTest = { makePiece, dummyFigure, get pieces() { return pieces; } };
+
+try {
+  fileset = await FilesetResolver.forVisionTasks(WASM);
+  videoSeg = await createSegmenter("VIDEO");
+  $("btnCam").disabled = false;
+  $("btnFile").disabled = false;
+  setStatus("準備完了 — 「カメラ開始」を押してください");
+} catch (e) {
+  console.error(e);
+  setStatus("モデルの読み込みに失敗しました: " + e.message);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#ffe3d3">
+<title>ポーズタワー</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/poly-decomp@0.3.0/build/decomp.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <canvas id="world"></canvas>
+
+  <!-- 上部 HUD -->
+  <div id="hud" hidden>
+    <span id="turnBadge" class="badge">ひとりで積む</span>
+    <div class="hud-stat"><small>高さ</small><b id="hudHeight">0.0m</b></div>
+    <div class="hud-stat"><small>個数</small><b id="hudCount">0こ</b></div>
+    <button id="btnQuit" class="icon" aria-label="タイトルにもどる">✕</button>
+  </div>
+
+  <!-- 配置中の操作 -->
+  <div id="controls" hidden>
+    <p class="hint">ドラッグで左右に動かす</p>
+    <div class="ctl-row">
+      <button id="btnRotate" class="round" aria-label="回転">⟳</button>
+      <button id="btnDrop" class="big">落とす</button>
+    </div>
+  </div>
+
+  <!-- タイトル -->
+  <div id="title" class="overlay">
+    <div class="logo">
+      <span class="l1">ポーズ</span>
+      <span class="l2">タワー</span>
+    </div>
+    <p class="tagline">きみのポーズを、積み上げろ。</p>
+    <ol class="howto">
+      <li><b>1</b>カメラの前でポーズ</li>
+      <li><b>2</b>動かして・回して・落とす</li>
+      <li><b>3</b>くずしたら負け！</li>
+    </ol>
+    <div class="menu">
+      <button id="btnSolo" class="big" disabled>ひとりで積む</button>
+      <button id="btnVersus" class="big alt" disabled>ふたりで対戦</button>
+    </div>
+    <label class="check"><input type="checkbox" id="chkDummy"> カメラを使わずに遊ぶ（人形）</label>
+    <p id="titleStatus" class="status">AIモデル読み込み中…</p>
+  </div>
+
+  <!-- 撮影 -->
+  <div id="capture" class="overlay dim" hidden data-state="live">
+    <div class="card">
+      <h2 id="capTitle">ポーズをとって！</h2>
+      <div class="frame">
+        <canvas id="camView" class="only-live"></canvas>
+        <div class="dummy-ph only-live">人形モード<br><small>ボタンで ランダムな人形ができます</small></div>
+        <canvas id="shotView" class="only-review"></canvas>
+        <div id="countdown"></div>
+      </div>
+      <p id="capMsg" class="status"></p>
+      <div class="ctl-row only-live">
+        <button id="btnShoot" class="big">撮影する（3秒）</button>
+      </div>
+      <div class="ctl-row only-review">
+        <button id="btnRetake" class="big ghost">撮り直す</button>
+        <button id="btnOk" class="big">これでOK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 結果 -->
+  <div id="over" class="overlay dim" hidden>
+    <div class="card">
+      <h2 id="overTitle" class="result">くずれた！</h2>
+      <p id="overSub" class="status"></p>
+      <div class="menu">
+        <button id="btnRetry" class="big">もう一回</button>
+        <button id="btnToTitle" class="big ghost">タイトルへ</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

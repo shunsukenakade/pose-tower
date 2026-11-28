@@ -1,0 +1,161 @@
+:root {
+  --ink: #2e2660;
+  --accent: #ff6b57;
+  --alt: #2ab3a6;
+  --paper: #fffaf4;
+  --font: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Yu Gothic UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: #2e2660; overflow: hidden; }
+body { font-family: var(--font); color: var(--ink); user-select: none; -webkit-user-select: none; }
+button { font-family: inherit; }
+[hidden] { display: none !important; }
+
+#app {
+  position: relative;
+  height: 100dvh;
+  max-width: 480px;
+  margin: 0 auto;
+  overflow: hidden;
+  background:
+    radial-gradient(circle, rgba(255,255,255,.55) 2px, transparent 2.5px) 0 0 / 28px 28px,
+    linear-gradient(180deg, #c9c3ff 0%, #ffd6e0 55%, #ffe9cf 100%);
+}
+#world { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+
+/* ---------- HUD ---------- */
+#hud {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; align-items: center; gap: 10px;
+  padding: calc(env(safe-area-inset-top) + 10px) 12px 10px;
+  pointer-events: none;
+}
+#hud > * { pointer-events: auto; }
+.badge {
+  color: #fff; font-weight: 800; font-size: 15px;
+  padding: 6px 14px; border-radius: 999px;
+  box-shadow: 0 3px 0 rgba(0,0,0,.15);
+  transition: background .3s;
+}
+.hud-stat {
+  background: rgba(255,255,255,.85); border-radius: 12px;
+  padding: 3px 10px; line-height: 1.1; text-align: center;
+  box-shadow: 0 2px 0 rgba(46,38,96,.12);
+}
+.hud-stat small { display: block; font-size: 10px; opacity: .6; }
+.hud-stat b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.icon {
+  margin-left: auto; width: 36px; height: 36px; border-radius: 50%;
+  border: none; background: rgba(255,255,255,.85); color: var(--ink);
+  font-size: 16px; font-weight: 800; cursor: pointer;
+}
+
+/* ---------- 配置操作 ---------- */
+#controls {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 0 16px calc(env(safe-area-inset-bottom) + 18px);
+  text-align: center; pointer-events: none;
+}
+#controls > * { pointer-events: auto; }
+.hint { display: inline-block; margin: 0 0 10px; padding: 3px 12px; border-radius: 999px; background: rgba(255,255,255,.8); font-size: 12px; font-weight: 700; pointer-events: none !important; }
+.ctl-row { display: flex; gap: 12px; justify-content: center; align-items: center; }
+
+/* ---------- ボタン ---------- */
+.big {
+  min-width: 150px; padding: 14px 26px;
+  font-size: 18px; font-weight: 800; letter-spacing: .05em;
+  color: #fff; background: var(--accent);
+  border: none; border-radius: 999px; cursor: pointer;
+  box-shadow: 0 5px 0 #c94a3a;
+  transition: transform .08s, box-shadow .08s;
+}
+.big:active { transform: translateY(4px); box-shadow: 0 1px 0 #c94a3a; }
+.big.alt { background: var(--alt); box-shadow: 0 5px 0 #1d857b; }
+.big.alt:active { box-shadow: 0 1px 0 #1d857b; }
+.big.ghost { background: #fff; color: var(--ink); box-shadow: 0 5px 0 #cfc8e8; }
+.big.ghost:active { box-shadow: 0 1px 0 #cfc8e8; }
+.big:disabled { opacity: .45; cursor: default; transform: none; }
+.round {
+  width: 60px; height: 60px; border-radius: 50%;
+  font-size: 28px; font-weight: 800; color: var(--ink);
+  background: #fff; border: none; cursor: pointer;
+  box-shadow: 0 5px 0 #cfc8e8;
+}
+.round:active { transform: translateY(4px); box-shadow: 0 1px 0 #cfc8e8; }
+
+/* ---------- オーバーレイ ---------- */
+.overlay {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 24px; text-align: center;
+}
+.overlay.dim { background: rgba(46,38,96,.45); backdrop-filter: blur(3px); }
+.card {
+  width: 100%; max-width: 400px;
+  background: var(--paper); border-radius: 26px;
+  padding: 20px 18px 22px;
+  box-shadow: 0 8px 0 rgba(46,38,96,.25);
+  animation: pop .25s ease-out;
+}
+@keyframes pop { from { transform: scale(.9); opacity: 0; } }
+.card h2 { margin: 0 0 12px; font-size: 22px; font-weight: 900; }
+.status { margin: 10px 0 14px; font-size: 14px; font-weight: 700; opacity: .75; min-height: 1.2em; }
+
+/* タイトル */
+#title { background: rgba(255,250,244,.35); }
+.logo { display: flex; flex-direction: column; align-items: center; line-height: .95; margin-bottom: 6px; }
+.logo span {
+  font-size: 64px; font-weight: 900; letter-spacing: .04em;
+  color: var(--accent);
+  -webkit-text-stroke: 10px #fff; paint-order: stroke fill;
+  filter: drop-shadow(0 5px 0 rgba(46,38,96,.25));
+}
+.logo .l1 { transform: rotate(-6deg) translateX(-14px); }
+.logo .l2 { color: var(--alt); transform: rotate(4deg) translateX(18px); }
+.tagline { margin: 6px 0 14px; font-weight: 800; font-size: 16px; }
+.howto {
+  list-style: none; padding: 10px 16px; margin: 0 0 18px;
+  background: rgba(255,255,255,.8); border-radius: 16px;
+  text-align: left; font-size: 14px; font-weight: 700;
+}
+.howto li { margin: 4px 0; display: flex; align-items: center; gap: 8px; }
+.howto b {
+  display: inline-grid; place-items: center; width: 22px; height: 22px;
+  border-radius: 50%; background: var(--ink); color: #fff; font-size: 12px;
+}
+.menu { display: flex; flex-direction: column; gap: 14px; align-items: center; }
+.menu .big { width: 240px; }
+.check { margin-top: 18px; font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+
+/* 撮影 */
+#capture h2 { color: var(--pc, var(--accent)); }
+.frame {
+  position: relative; aspect-ratio: 4 / 3; border-radius: 18px; overflow: hidden;
+  background: #1d1840; border: 4px solid var(--pc, var(--accent));
+}
+#camView { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); }
+#shotView {
+  width: 100%; height: 100%; display: block;
+  background: repeating-conic-gradient(#f1ecff 0 25%, #fff 0 50%) 0 0 / 18px 18px;
+}
+.dummy-ph {
+  position: absolute; inset: 0; display: grid; place-content: center;
+  color: #fff; font-weight: 800; font-size: 20px;
+}
+.dummy-ph small { font-size: 12px; opacity: .7; }
+#countdown {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 110px; font-weight: 900; color: #fff;
+  text-shadow: 0 4px 0 rgba(0,0,0,.3); pointer-events: none;
+}
+#capture[data-state="live"] .only-review,
+#capture[data-state="review"] .only-live { display: none !important; }
+#capture[data-dummy="1"] #camView,
+#capture[data-dummy="0"] .dummy-ph { display: none !important; }
+
+/* 結果 */
+.result { font-size: 34px !important; }
+
+#flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+#flash.on { animation: flash .4s ease-out; }
+@keyframes flash { from { opacity: .9; } to { opacity: 0; } }
