@@ -1,5 +1,7 @@
 // カメラ + MediaPipe 人物セグメンテーション
-import { FilesetResolver, ImageSegmenter } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+// AIライブラリは loadModel() の中で読み込む。
+// 先頭で import すると、読み込みに失敗したときにゲーム全体が動かなくなるため。
+const TASKS = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 const MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
@@ -41,6 +43,8 @@ export class PersonCamera {
    * @param {(msg: string) => void} onStage 進み具合の表示用
    */
   async loadModel(onStage = () => {}) {
+    onStage("AIライブラリを読み込み中…");
+    const { FilesetResolver, ImageSegmenter } = await withTimeout(import(TASKS), 30000, "AIライブラリの読み込み");
     onStage("AIエンジンを読み込み中…");
     const fileset = await withTimeout(FilesetResolver.forVisionTasks(WASM), 30000, "AIエンジンの読み込み");
     const opts = (delegate) => ({

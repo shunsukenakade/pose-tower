@@ -5,11 +5,30 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#ffe3d3">
 <title>ポーズタワー</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=6">
 <script src="https://cdn.jsdelivr.net/npm/poly-decomp@0.3.0/build/decomp.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
 </head>
 <body>
+<script>
+  // どこかでエラーが起きたら画面に出す（スマホでは開発者ツールが見られないため）
+  (function () {
+    function show(msg) {
+      var el = document.getElementById("errLog");
+      if (!el) { window.__pendingErr = (window.__pendingErr || []).concat(msg); return; }
+      el.hidden = false;
+      el.textContent += (el.textContent ? "
+" : "") + msg;
+    }
+    window.__showErr = show;
+    window.addEventListener("error", function (e) {
+      show("エラー: " + (e.message || (e.target && e.target.src ? "読み込み失敗 " + e.target.src : "不明")));
+    }, true);
+    window.addEventListener("unhandledrejection", function (e) {
+      show("エラー: " + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+    });
+  })();
+</script>
 <div id="app">
   <canvas id="world"></canvas>
 
@@ -49,6 +68,8 @@
     <label class="check"><input type="checkbox" id="chkDummy"> カメラを使わずに遊ぶ（人形）</label>
     <p id="titleStatus" class="status">AIモデル読み込み中…</p>
     <button id="btnReload" class="big ghost" hidden>再読み込み</button>
+    <pre id="errLog" class="errlog" hidden></pre>
+    <p class="ver">v6</p>
   </div>
 
   <!-- 撮影 -->
@@ -92,6 +113,10 @@
 
   <div id="flash"></div>
 </div>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=6" onerror="window.__showErr('エラー: ゲーム本体を読み込めませんでした')"></script>
+<script>
+  // 古い iPhone などで ES モジュールが動かない場合
+  setTimeout(function () { if (!window.__game) window.__showErr("ゲーム本体が起動していません（" + navigator.userAgent + "）"); }, 8000);
+</script>
 </body>
 </html>

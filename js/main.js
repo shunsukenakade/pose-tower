@@ -1,6 +1,6 @@
-import { PersonCamera, dummyFigure } from "./camera.js";
-import { makePiece } from "./cutout.js";
-import { sfx } from "./sound.js";
+import { PersonCamera, dummyFigure } from "./camera.js?v=6";
+import { makePiece } from "./cutout.js?v=6";
+import { sfx } from "./sound.js?v=6";
 
 const { Engine, Bodies, Body, Composite, Vertices, Common } = Matter;
 if (window.decomp) Common.setDecomp(window.decomp);
@@ -555,6 +555,9 @@ requestAnimationFrame(loop);
 // デバッグ用
 window.__game = { S, engine, startGame, dropPending, acceptShot, shoot };
 
+// index.html の早期エラー表示に溜まっていたものを出す
+(window.__pendingErr || []).forEach((m) => window.__showErr(m));
+
 function loadModel() {
   S.loadError = null;
   $("btnReload").hidden = true;
@@ -564,6 +567,7 @@ function loadModel() {
   }).catch((e) => {
     console.error(e);
     S.loadError = e.message || String(e);
+    window.__showErr?.("AI: " + S.loadError + " / " + navigator.userAgent);
     $("btnReload").hidden = false;
     refreshTitle();
   });
