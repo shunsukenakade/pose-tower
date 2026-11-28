@@ -54,8 +54,10 @@
   <div id="capture" class="overlay dim" hidden data-state="live">
     <div class="card">
       <h2 id="capTitle">ポーズをとって！</h2>
-      <div class="frame">
-        <canvas id="camView" class="only-live"></canvas>
+      <div class="frame" id="frame">
+        <video id="camVideo" class="cam only-live" playsinline muted autoplay></video>
+        <canvas id="camTint" class="cam only-live"></canvas>
+        <button id="btnFlip" class="flip only-live" hidden aria-label="カメラ切り替え">⇄ 外カメラ</button>
         <div class="dummy-ph only-live">人形モード<br><small>ボタンで ランダムな人形ができます</small></div>
         <canvas id="shotView" class="only-review"></canvas>
         <div id="countdown"></div>

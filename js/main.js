@@ -25,7 +25,7 @@ const PLAYERS = [
 /* ================================================================== *
  * 状態
  * ================================================================== */
-const cam = new PersonCamera();
+const cam = new PersonCamera($("camVideo"));
 const S = {
   phase: "title",        // title | capture | place | settle | over
   mode: "solo",          // solo | versus
@@ -151,13 +151,39 @@ async function goCapture() {
   try {
     $("capMsg").textContent = "カメラを起動中…";
     await cam.start();
+    applyCameraLayout();
     $("capMsg").textContent = "全身が映るように少し離れてね";
+    $("btnFlip").hidden = !(await cam.hasMultipleCameras());
   } catch (e) {
     console.error(e);
     S.useDummy = true;
     $("capMsg").textContent = "カメラが使えないので人形で遊びます";
     setCapState("live");
   }
+}
+
+// 映像の縦横比・鏡写し・切り替えボタンの表示を合わせる
+function applyCameraLayout() {
+  const f = $("frame");
+  f.style.setProperty("--ar", `${cam.video.videoWidth} / ${cam.video.videoHeight}`);
+  f.style.setProperty("--arn", cam.aspect.toFixed(4));
+  f.classList.toggle("mirror", cam.mirror);
+  $("btnFlip").textContent = cam.facing === "user" ? "⇄ 外カメラ" : "⇄ 内カメラ";
+}
+
+async function flipCamera() {
+  if (countdownTimer) return;
+  $("btnFlip").disabled = true;
+  $("capMsg").textContent = "カメラを切り替え中…";
+  try {
+    await cam.switchFacing();
+    $("capMsg").textContent = cam.facing === "user" ? "全身が映るように少し離れてね" : "撮る人を画面に入れてね";
+  } catch (e) {
+    console.error(e);
+    $("capMsg").textContent = "カメラを切り替えられませんでした";
+  }
+  applyCameraLayout();
+  $("btnFlip").disabled = false;
 }
 
 function setCapState(st) {
@@ -194,6 +220,7 @@ function finishShot(data) {
     return;
   }
   S.shot = piece;
+  setCapState("review");               // 先に表示しないと canvas の大きさが 0 になる
   const cv = $("shotView");
   const box = cv.getBoundingClientRect();
   cv.width = Math.round(box.width * devicePixelRatio);
@@ -203,7 +230,6 @@ function finishShot(data) {
   g.clearRect(0, 0, cv.width, cv.height);
   g.drawImage(piece.img, (cv.width - piece.img.width * k) / 2, (cv.height - piece.img.height * k) / 2,
     piece.img.width * k, piece.img.height * k);
-  setCapState("review");
   $("capMsg").textContent = "このポーズでいく？";
 }
 
@@ -407,7 +433,7 @@ function loop(now) {
 
   if (S.phase === "capture" && !S.useDummy && $("capture").dataset.state === "live") {
     cam.update();
-    cam.draw($("camView"), S.mode === "versus" ? PLAYERS[S.turn].rgb : [255, 255, 255]);
+    cam.drawTint($("camTint"), S.mode === "versus" ? PLAYERS[S.turn].rgb : [255, 255, 255]);
   }
   render();
   updateHud();
@@ -467,6 +493,7 @@ $("btnSolo").onclick = () => startGame("solo");
 $("btnVersus").onclick = () => startGame("versus");
 $("chkDummy").onchange = (e) => { S.useDummy = e.target.checked; refreshTitle(); };
 $("btnShoot").onclick = shoot;
+$("btnFlip").onclick = flipCamera;
 $("btnRetake").onclick = () => { setCapState("live"); $("capMsg").textContent = S.useDummy ? "" : "全身が映るように少し離れてね"; };
 $("btnOk").onclick = acceptShot;
 $("btnRotate").onclick = rotate;

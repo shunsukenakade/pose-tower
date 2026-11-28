@@ -130,10 +130,24 @@ button { font-family: inherit; }
 /* 撮影 */
 #capture h2 { color: var(--pc, var(--accent)); }
 .frame {
-  position: relative; aspect-ratio: 4 / 3; border-radius: 18px; overflow: hidden;
+  --ar: 4 / 3;
+  position: relative; aspect-ratio: var(--ar);
+  /* 縦長の映像（スマホ）でも画面からはみ出さないように高さを制限 */
+  width: min(100%, calc(52dvh * (var(--arn, 1.333))));
+  margin: 0 auto;
+  border-radius: 18px; overflow: hidden;
   background: #1d1840; border: 4px solid var(--pc, var(--accent));
 }
-#camView { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); }
+.cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.frame.mirror .cam { transform: scaleX(-1); }
+.flip {
+  position: absolute; right: 8px; top: 8px; z-index: 2;
+  padding: 6px 12px; border: none; border-radius: 999px;
+  background: rgba(255,255,255,.9); color: var(--ink);
+  font-size: 13px; font-weight: 800; cursor: pointer;
+  box-shadow: 0 2px 0 rgba(0,0,0,.2);
+}
+.flip:disabled { opacity: .5; }
 #shotView {
   width: 100%; height: 100%; display: block;
   background: repeating-conic-gradient(#f1ecff 0 25%, #fff 0 50%) 0 0 / 18px 18px;
@@ -150,7 +164,8 @@ button { font-family: inherit; }
 }
 #capture[data-state="live"] .only-review,
 #capture[data-state="review"] .only-live { display: none !important; }
-#capture[data-dummy="1"] #camView,
+#capture[data-dummy="1"] .cam,
+#capture[data-dummy="1"] .flip,
 #capture[data-dummy="0"] .dummy-ph { display: none !important; }
 
 /* 結果 */

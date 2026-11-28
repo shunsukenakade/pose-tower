@@ -5,16 +5,21 @@ const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
 const MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
 
 export class PersonCamera {
-  constructor() {
-    this.video = document.createElement("video");
-    this.video.playsInline = true;
-    this.video.muted = true;
+  /** @param {HTMLVideoElement} video 画面に置いた video 要素（iOS は DOM 上にないと映らない） */
+  constructor(video) {
+    this.video = video;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("muted", "");
+    video.setAttribute("autoplay", "");
+    video.playsInline = true;
+    video.muted = true;
     this.seg = null;
     this.stream = null;
+    this.facing = "user";      // user = 内カメラ / environment = 外カメラ
+    this.mirror = true;        // 内カメラのときだけ鏡写しにする
     this.latest = null;
     this.lastTime = -1;
     this.invert = false;
-    this.tint = document.createElement("canvas");
     this.tintImg = null;
   }
 
@@ -36,15 +41,54 @@ export class PersonCamera {
 
   async start() {
     if (this.stream) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
-      audio: false,
-    });
-    this.video.srcObject = this.stream;
-    await this.video.play();
+    await this.open();
   }
 
-  get running() { return !!this.stream && this.video.readyState >= 2; }
+  async open() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: this.facing } },
+      audio: false,
+    });
+    const settings = this.stream.getVideoTracks()[0]?.getSettings?.() || {};
+    // PC のカメラは facingMode を返さないことが多いので、その場合は内カメラ扱い
+    this.mirror = (settings.facingMode || this.facing) !== "environment";
+    this.video.srcObject = this.stream;
+    await this.video.play();
+    if (!this.video.videoWidth) {
+      await new Promise((r) => this.video.addEventListener("loadedmetadata", r, { once: true }));
+    }
+  }
+
+  stop() {
+    if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.latest = null;
+    this.lastTime = -1;
+  }
+
+  // 内カメラ ⇔ 外カメラ
+  async switchFacing() {
+    const prev = this.facing;
+    this.facing = prev === "user" ? "environment" : "user";
+    this.stop();
+    try {
+      await this.open();
+    } catch (e) {
+      this.facing = prev;
+      await this.open();
+      throw e;
+    }
+  }
+
+  async hasMultipleCameras() {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices.filter((d) => d.kind === "videoinput").length > 1;
+    } catch { return false; }
+  }
+
+  get running() { return !!this.stream && this.video.readyState >= 2 && this.video.videoWidth > 0; }
+  get aspect() { return this.video.videoWidth && this.video.videoHeight ? this.video.videoWidth / this.video.videoHeight : 4 / 3; }
 
   // 新しいフレームが来ていれば推論する
   update() {
@@ -64,38 +108,34 @@ export class PersonCamera {
     });
   }
 
-  // プレビュー描画（canvas は CSS で左右反転して表示する）
-  draw(canvas, tintColor = [255, 255, 255]) {
-    if (!this.running) return;
-    const vw = this.video.videoWidth, vh = this.video.videoHeight;
-    if (canvas.width !== vw || canvas.height !== vh) { canvas.width = vw; canvas.height = vh; }
+  // 検出結果の色付けだけを透明な canvas に描く（映像は video 要素がそのまま表示）
+  drawTint(canvas, tintColor = [255, 255, 255]) {
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(this.video, 0, 0, vw, vh);
-    if (!this.latest) return;
+    if (!this.latest) { ctx.clearRect(0, 0, canvas.width, canvas.height); return; }
     const { data, w, h } = this.latest;
-    if (this.tint.width !== w || this.tint.height !== h || !this.tintImg) {
-      this.tint.width = w; this.tint.height = h;
-      this.tintImg = this.tint.getContext("2d").createImageData(w, h);
+    if (canvas.width !== w || canvas.height !== h || !this.tintImg || this.tintImg.width !== w || this.tintImg.height !== h) {
+      canvas.width = w; canvas.height = h;
+      this.tintImg = ctx.createImageData(w, h);
     }
     const px = this.tintImg.data;
     for (let i = 0; i < data.length; i++) {
       px[i * 4] = tintColor[0]; px[i * 4 + 1] = tintColor[1]; px[i * 4 + 2] = tintColor[2];
       px[i * 4 + 3] = data[i] > 0.5 ? 90 : 0;
     }
-    this.tint.getContext("2d").putImageData(this.tintImg, 0, 0);
-    ctx.drawImage(this.tint, 0, 0, vw, vh);
+    ctx.putImageData(this.tintImg, 0, 0);
   }
 
-  // 撮影：鏡写しの見た目と同じ向きにそろえて返す
+  // 撮影：画面の見た目と同じ向きにそろえて返す
   capture() {
     if (!this.running || !this.latest) return null;
     const W = this.video.videoWidth, H = this.video.videoHeight;
     const src = document.createElement("canvas");
     src.width = W; src.height = H;
     const c = src.getContext("2d");
-    c.translate(W, 0); c.scale(-1, 1);
+    if (this.mirror) { c.translate(W, 0); c.scale(-1, 1); }
     c.drawImage(this.video, 0, 0, W, H);
     const { data, w, h } = this.latest;
+    if (!this.mirror) return { src, conf: data.slice(), w, h };
     const conf = new Float32Array(data.length);
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++)
