@@ -89,7 +89,7 @@ button { font-family: inherit; }
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 24px; text-align: center;
 }
-.overlay.dim { background: rgba(46,38,96,.45); backdrop-filter: blur(3px); }
+.overlay.dim { background: rgba(46,38,96,.6); }
 .card {
   width: 100%; max-width: 400px;
   background: var(--paper); border-radius: 26px;
@@ -136,6 +136,7 @@ button { font-family: inherit; }
   width: min(100%, calc(52dvh * (var(--arn, 1.333))));
   margin: 0 auto;
   border-radius: 18px; overflow: hidden;
+  isolation: isolate; -webkit-mask-image: -webkit-radial-gradient(white, black);
   background: #1d1840; border: 4px solid var(--pc, var(--accent));
 }
 .cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -174,3 +175,15 @@ button { font-family: inherit; }
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 #flash.on { animation: flash .4s ease-out; }
 @keyframes flash { from { opacity: .9; } to { opacity: 0; } }
+
+/* カメラ診断 */
+.diag {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3;
+  padding: 8px 10px; border-radius: 12px;
+  background: rgba(255,255,255,.92); color: var(--ink);
+  font-size: 11px; font-weight: 700; text-align: left; line-height: 1.4;
+}
+.diag button {
+  margin-top: 6px; padding: 6px 12px; border: none; border-radius: 999px;
+  background: var(--accent); color: #fff; font-weight: 800; font-size: 13px;
+}

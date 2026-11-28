@@ -40,8 +40,30 @@ export class PersonCamera {
   }
 
   async start() {
-    if (this.stream) return;
+    if (this.stream && this.stream.getVideoTracks().some((t) => t.readyState === "live")) {
+      // iPhone は非表示になった video を止めるので、毎回再生し直す
+      await this.resume();
+      return;
+    }
+    this.stop();
     await this.open();
+  }
+
+  async resume() {
+    try { await this.video.play(); } catch (e) { console.warn("play() 失敗", e); }
+  }
+
+  // 診断用の状態
+  status() {
+    const v = this.video;
+    const t = this.stream?.getVideoTracks()[0];
+    return {
+      size: `${v.videoWidth}x${v.videoHeight}`,
+      ready: v.readyState,
+      paused: v.paused,
+      track: t ? t.readyState : "なし",
+      time: v.currentTime,
+    };
   }
 
   async open() {
@@ -53,7 +75,7 @@ export class PersonCamera {
     // PC のカメラは facingMode を返さないことが多いので、その場合は内カメラ扱い
     this.mirror = (settings.facingMode || this.facing) !== "environment";
     this.video.srcObject = this.stream;
-    await this.video.play();
+    await this.resume();
     if (!this.video.videoWidth) {
       await new Promise((r) => this.video.addEventListener("loadedmetadata", r, { once: true }));
     }

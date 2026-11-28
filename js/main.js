@@ -140,6 +140,7 @@ function startGame(mode) {
 async function goCapture() {
   S.phase = "capture";
   S.shot = null;
+  diag.since = 0;
   const pl = PLAYERS[S.turn];
   $("capTitle").textContent = S.mode === "versus" ? `${pl.name} の番！ポーズをとって` : "ポーズをとって！";
   $("capTitle").style.color = S.mode === "versus" ? pl.color : "";
@@ -154,6 +155,7 @@ async function goCapture() {
     applyCameraLayout();
     $("capMsg").textContent = "全身が映るように少し離れてね";
     $("btnFlip").hidden = !(await cam.hasMultipleCameras());
+    diag.since = performance.now(); diag.lastTime = -1;
   } catch (e) {
     console.error(e);
     S.useDummy = true;
@@ -177,6 +179,7 @@ async function flipCamera() {
   $("capMsg").textContent = "カメラを切り替え中…";
   try {
     await cam.switchFacing();
+    diag.since = performance.now();
     $("capMsg").textContent = cam.facing === "user" ? "全身が映るように少し離れてね" : "撮る人を画面に入れてね";
   } catch (e) {
     console.error(e);
@@ -184,6 +187,32 @@ async function flipCamera() {
   }
   applyCameraLayout();
   $("btnFlip").disabled = false;
+}
+
+// 映像が止まっていないか監視して、止まっていたら画面に状態と再開ボタンを出す
+const diag = { since: 0, lastTime: -1, lastMove: 0 };
+function checkCamera(now) {
+  if (!cam.stream || !diag.since) { $("camDiag").hidden = true; return; }
+  const st = cam.status();
+  if (st.time !== diag.lastTime) { diag.lastTime = st.time; diag.lastMove = now; }
+  const stuck = now - Math.max(diag.lastMove, diag.since) > 2000;
+  $("camDiag").hidden = !stuck;
+  if (stuck) {
+    $("camDiagText").textContent =
+      `映像が届いていません（サイズ ${st.size} / 状態 ${st.ready} / ${st.paused ? "停止中" : "再生中"} / カメラ ${st.track}）`;
+  }
+}
+
+async function resumeCamera() {
+  $("camDiag").hidden = true;
+  diag.since = performance.now();
+  try {
+    if (cam.status().track !== "live") { cam.stop(); await cam.start(); applyCameraLayout(); }
+    else await cam.resume();
+  } catch (e) {
+    console.error(e);
+    $("capMsg").textContent = "カメラを再開できませんでした: " + e.message;
+  }
 }
 
 function setCapState(st) {
@@ -433,6 +462,7 @@ function loop(now) {
 
   if (S.phase === "capture" && !S.useDummy && $("capture").dataset.state === "live") {
     cam.update();
+    checkCamera(now);
     cam.drawTint($("camTint"), S.mode === "versus" ? PLAYERS[S.turn].rgb : [255, 255, 255]);
   }
   render();
@@ -494,6 +524,7 @@ $("btnVersus").onclick = () => startGame("versus");
 $("chkDummy").onchange = (e) => { S.useDummy = e.target.checked; refreshTitle(); };
 $("btnShoot").onclick = shoot;
 $("btnFlip").onclick = flipCamera;
+$("btnCamResume").onclick = resumeCamera;
 $("btnRetake").onclick = () => { setCapState("live"); $("capMsg").textContent = S.useDummy ? "" : "全身が映るように少し離れてね"; };
 $("btnOk").onclick = acceptShot;
 $("btnRotate").onclick = rotate;
