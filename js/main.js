@@ -1,6 +1,6 @@
-import { PersonCamera, dummyFigure } from "./camera.js?v=6";
-import { makePiece } from "./cutout.js?v=6";
-import { sfx } from "./sound.js?v=6";
+import { PersonCamera, dummyFigure } from "./camera.js?v=7";
+import { makePiece } from "./cutout.js?v=7";
+import { sfx } from "./sound.js?v=7";
 
 const { Engine, Bodies, Body, Composite, Vertices, Common } = Matter;
 if (window.decomp) Common.setDecomp(window.decomp);
@@ -90,21 +90,39 @@ function updatePendingPos() {
   p.y = towerTop() - HOVER_GAP - e.maxY;
 }
 
+// 単純多角形（凹形状OK）の、重心まわりの慣性モーメント
+function polygonInertia(verts, mass) {
+  const c = Vertices.centre(verts);
+  let num = 0, den = 0;
+  for (let i = 0; i < verts.length; i++) {
+    const ax = verts[i].x - c.x, ay = verts[i].y - c.y;
+    const j = verts[(i + 1) % verts.length];
+    const bx = j.x - c.x, by = j.y - c.y;
+    const cr = ax * by - bx * ay;           // 符号付き（凹の部分を正しく引く）
+    num += cr * (ax * ax + ax * bx + bx * bx + ay * ay + ay * by + by * by);
+    den += cr;
+  }
+  return (mass * num) / (6 * den);
+}
+
 function dropPending() {
   const p = S.pending;
   if (!p || S.phase !== "place") return;
   const opts = { friction: 0.9, frictionStatic: 1.5, restitution: 0, density: 0.002 };
-  let c = p.c, body = null;
+  let c = p.c, body = null, shape = p.verts;
   try { body = Bodies.fromVertices(p.x, p.y, [p.verts.map((v) => ({ ...v }))], opts); }
   catch (e) { console.warn(e); }
   // 凹形状の分割に失敗したら凸包にする
   const area = Math.abs(Vertices.area(p.verts, true));
   if (!body || !isFinite(body.area) || body.area < area * 0.6 || body.area > area * 1.4) {
     console.warn("分割に失敗したので凸包を使います");
-    const hull = Vertices.hull(Vertices.clockwiseSort(p.verts.map((v) => ({ ...v }))));
-    c = Vertices.centre(hull);
-    body = Bodies.fromVertices(p.x, p.y, [hull], opts);
+    shape = Vertices.hull(Vertices.clockwiseSort(p.verts.map((v) => ({ ...v }))));
+    c = Vertices.centre(shape);
+    body = Bodies.fromVertices(p.x, p.y, [shape.map((v) => ({ ...v }))], opts);
   }
+  // Matter.js は分割した形の慣性モーメントを 1/10 前後に小さく見積もるため、
+  // 元の多角形から正しく計算し直す（これをしないと異常に回りやすい）
+  Body.setInertia(body, polygonInertia(shape, body.mass) * Body._inertiaScale);
   Body.setAngle(body, p.angle);
   Composite.add(engine.world, body);
   S.pieces.push({ body, img: p.piece.img, scale: p.scale, c, owner: S.turn });

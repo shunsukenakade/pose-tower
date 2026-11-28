@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#ffe3d3">
 <title>ポーズタワー</title>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <script src="https://cdn.jsdelivr.net/npm/poly-decomp@0.3.0/build/decomp.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
 </head>
@@ -69,7 +69,7 @@
     <p id="titleStatus" class="status">AIモデル読み込み中…</p>
     <button id="btnReload" class="big ghost" hidden>再読み込み</button>
     <pre id="errLog" class="errlog" hidden></pre>
-    <p class="ver">v6</p>
+    <p class="ver">v7</p>
   </div>
 
   <!-- 撮影 -->
@@ -113,7 +113,7 @@
 
   <div id="flash"></div>
 </div>
-<script type="module" src="js/main.js?v=6" onerror="window.__showErr('エラー: ゲーム本体を読み込めませんでした')"></script>
+<script type="module" src="js/main.js?v=7" onerror="window.__showErr('エラー: ゲーム本体を読み込めませんでした')"></script>
 <script>
   // 古い iPhone などで ES モジュールが動かない場合
   setTimeout(function () { if (!window.__game) window.__showErr("ゲーム本体が起動していません（" + navigator.userAgent + "）"); }, 8000);
